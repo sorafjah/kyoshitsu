@@ -1,0 +1,869 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate">
+<meta http-equiv="Pragma" content="no-cache">
+<meta http-equiv="Expires" content="0">
+<title>教室ステージ</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=BIZ+UDPGothic:wght@400;700&display=swap" rel="stylesheet">
+<style>
+  * { margin:0; padding:0; box-sizing:border-box; -webkit-tap-highlight-color:transparent; -webkit-user-select:none; user-select:none; }
+  html, body {
+    width:100%; height:100%; overflow:hidden; position:fixed;
+    background:#0b0d10; touch-action:manipulation;
+    font-family:"BIZ UDPGothic", sans-serif; overscroll-behavior:none;
+  }
+  #app { position:fixed; inset:0; }
+  canvas { display:block; width:100%; height:100%; touch-action:none; }
+
+  /* --- 起動画面 --- */
+  #boot {
+    position:fixed; inset:0; z-index:50; display:flex; flex-direction:column;
+    align-items:center; justify-content:center; gap:24px;
+    background:radial-gradient(120% 120% at 50% 30%, #20262e 0%, #0b0d10 70%);
+    color:#e8ede6; transition:opacity .5s ease;
+  }
+  #boot h1 { font-weight:700; font-size:clamp(22px,6vw,34px); letter-spacing:.14em; }
+  #boot p  { font-size:13px; opacity:.6; letter-spacing:.06em; }
+  #startBtn {
+    min-width:200px; min-height:56px; padding:0 32px; border:none; border-radius:12px;
+    background:#e8ede6; color:#1a1f26; font-family:inherit; font-weight:700;
+    font-size:17px; letter-spacing:.1em; cursor:pointer;
+    box-shadow:0 6px 24px rgba(0,0,0,.4);
+  }
+  #startBtn:active { transform:translateY(1px); }
+  .booth { position:absolute; bottom:22px; font-size:11px; opacity:.35; letter-spacing:.08em; }
+
+  /* --- HUD --- */
+  #hud { position:fixed; inset:0; z-index:20; pointer-events:none; }
+  #look { position:absolute; inset:0; pointer-events:auto; touch-action:none; }
+
+  #floorTag {
+    position:absolute; top:calc(env(safe-area-inset-top,0) + 16px); left:16px;
+    padding:8px 14px; border-radius:10px; background:rgba(20,24,30,.55);
+    color:#eef2ec; font-size:14px; font-weight:700; letter-spacing:.08em;
+    backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px);
+  }
+  #hint {
+    position:absolute; top:calc(env(safe-area-inset-top,0) + 16px); right:16px;
+    padding:8px 12px; border-radius:10px; background:rgba(20,24,30,.55);
+    color:#c7cec4; font-size:11px; letter-spacing:.04em; text-align:right;
+    backdrop-filter:blur(6px); -webkit-backdrop-filter:blur(6px); max-width:44vw;
+  }
+
+  /* 左：バーチャルジョイスティック */
+  #stick {
+    position:absolute; left:calc(env(safe-area-inset-left,0) + 26px);
+    bottom:calc(env(safe-area-inset-bottom,0) + 30px);
+    width:132px; height:132px; border-radius:50%;
+    background:rgba(30,36,44,.34); border:2px solid rgba(255,255,255,.14);
+    pointer-events:auto; touch-action:none;
+  }
+  #knob {
+    position:absolute; left:50%; top:50%; width:60px; height:60px; border-radius:50%;
+    transform:translate(-50%,-50%);
+    background:rgba(232,237,230,.85); border:2px solid rgba(255,255,255,.5);
+    box-shadow:0 3px 10px rgba(0,0,0,.35);
+  }
+
+  /* 中央下：ドア接触トースト */
+  #toast {
+    position:absolute; left:50%; bottom:calc(env(safe-area-inset-bottom,0) + 130px);
+    transform:translateX(-50%) translateY(8px);
+    padding:9px 18px; border-radius:20px; background:rgba(24,20,20,.72);
+    color:#f2e9e2; font-size:14px; letter-spacing:.06em; font-weight:700;
+    opacity:0; transition:opacity .18s ease, transform .18s ease; pointer-events:none;
+    white-space:nowrap;
+  }
+  #toast.show { opacity:1; transform:translateX(-50%) translateY(0); }
+</style>
+</head>
+<body>
+<!-- build: 2026-07-20 -->
+<div id="app"></div>
+
+<div id="hud">
+  <div id="look"></div>
+  <div id="floorTag">1F｜教室</div>
+  <div id="hint">左：移動　画面ドラッグ：視点<br>階段は右奥</div>
+  <div id="stick"><div id="knob"></div></div>
+</div>
+
+<div id="boot">
+  <h1>教 室 ス テ ー ジ</h1>
+  <p>1階の教室から廊下・階段を通って2階へ</p>
+  <button id="startBtn">は じ め る</button>
+  <div class="booth">build 2026-07-20 ／ iPad Safari 対応</div>
+</div>
+
+<script type="importmap">
+{ "imports": { "three": "https://cdn.jsdelivr.net/npm/three@0.169.0/build/three.module.js" } }
+</script>
+
+<script type="module">
+import * as THREE from 'three';
+
+/* =========================================================================
+   教室ステージ  ─ 単一HTML完結 / iPad(Safari)授業使用前提
+   共通技術仕様準拠：ズーム防止・dtクランプ・no-cache・window.__game フック
+   ========================================================================= */
+
+/* ---------- iPad：ズーム/バウンス防止 ---------- */
+document.addEventListener('gesturestart',  e => e.preventDefault());
+document.addEventListener('gesturechange', e => e.preventDefault());
+document.addEventListener('gestureend',    e => e.preventDefault());
+document.addEventListener('contextmenu',   e => e.preventDefault());
+document.addEventListener('touchmove', e => { if (e.touches.length > 1) e.preventDefault(); }, { passive:false });
+// 300ms以内の連続タップ（ダブルタップズーム）をブロック
+let _lastTap = 0;
+document.addEventListener('touchend', e => {
+  const now = Date.now();
+  if (now - _lastTap < 300) e.preventDefault();
+  _lastTap = now;
+}, { passive:false });
+
+/* ---------- 定数 ---------- */
+const WT = 0.16;          // 壁の厚み
+const WH = 3.0;           // 階高
+const F2 = 3.0;           // 2階の床の高さ
+const EYE = 1.52;         // 目線の高さ
+const P_R = 0.34;         // プレイヤー半径
+const SPEED = 3.2;        // 移動速度 m/s
+
+// 教室スロット（x範囲）：2部屋のみ、どちらも入室可。ドアは境界(x=4)側に寄せて近接させる
+const ROOMS = [
+  { x0:-4, x1:4,  doorX: 3.15, style:'neat',  label:'Ａ' }, // 整列教室
+  { x0: 4, x1:12, doorX: 4.85, style:'messy', label:'Ｂ' }, // 少し乱れた教室（左右反転レイアウト）
+];
+const DOOR_W = 1.6;        // ドア幅（拡幅済み）
+const Z_FRONT = 2.5;      // 教室前面（廊下側）
+const Z_BACK  = 10.5;     // 教室背面（黒板側）
+// 廊下：z[0,2.5] / シャフト：x[12,18] z[0,3.4]
+const HALL_Z0 = 0, HALL_Z1 = 2.5;
+const SH_X0 = 12, SH_X1 = 18, SH_Z1 = 3.4;
+// 階段（xに沿って上る）：x[13,17] z[0.2,1.6]、h=(x-13)/4*3
+const ST_X0 = 13, ST_X1 = 17, ST_Z0 = 0.2, ST_Z1 = 1.6;
+
+/* ---------- グローバル ---------- */
+let scene, camera, renderer;
+let colliders = [];       // {min:{x,y,z}, max:{x,y,z}}
+const player = { x:0, y:0, z:5.0, yaw:0, pitch:0 }; // y=足元
+let frames = 0, elapsed = 0;
+
+function addCollider(min, max){ colliders.push({ min, max }); } // 見た目なしの当たり判定（手すり等）
+function prand(seed){ const v = Math.sin(seed*12.9898)*43758.5453; return v - Math.floor(v); } // 0..1決定論的疑似乱数
+
+/* =========================================================================
+   Canvas 動的テクスチャ（外部画像を使わない）
+   ========================================================================= */
+function cvs(w, h){ const c = document.createElement('canvas'); c.width=w; c.height=h; return c; }
+function tex(canvas){ const t = new THREE.CanvasTexture(canvas); t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t; }
+const F = '"BIZ UDPGothic", sans-serif';
+
+function texBlackboard(variant){
+  const c = cvs(1024, 512), x = c.getContext('2d');
+  x.fillStyle = '#1c5c3d'; x.fillRect(0,0,1024,512); // 本物の黒板らしい緑
+  // うっすらチョークの拭き跡
+  x.globalAlpha = .07; x.fillStyle = '#fff';
+  for(let i=0;i<40;i++){ x.fillRect(prand(i+1)*1024, prand(i+50)*512, 60+prand(i+90)*140, 8+prand(i+130)*22); }
+  x.globalAlpha = 1;
+  x.strokeStyle = 'rgba(240,244,238,.9)'; x.fillStyle = 'rgba(240,244,238,.92)';
+  if(variant === 'B'){
+    x.font = `700 60px ${F}`; x.fillText('６月２０日（金）', 60, 100);
+    x.font = `700 46px ${F}`;
+    x.fillText('とうばん：すずき', 60, 190);
+    x.fillText('きょうのひとこと', 60, 280);
+    x.lineWidth = 3;
+    x.beginPath(); x.moveTo(60,300); x.lineTo(460,300); x.stroke();
+    x.font = `400 40px ${F}`;
+    x.fillText('・げんきにあいさつ', 100, 360);
+    x.fillText('・そうじをがんばる', 100, 420);
+    // 落書き：太陽と山（Bクラスらしい自由な感じ）
+    x.strokeStyle = 'rgba(250,230,150,.9)'; x.lineWidth = 6;
+    x.beginPath(); x.arc(850,190,54,0,Math.PI*2); x.stroke();
+    for(let i=0;i<8;i++){ const a=i/8*Math.PI*2;
+      x.beginPath(); x.moveTo(850+Math.cos(a)*60,190+Math.sin(a)*60);
+      x.lineTo(850+Math.cos(a)*80,190+Math.sin(a)*80); x.stroke(); }
+    x.beginPath(); x.moveTo(760,340); x.lineTo(830,260); x.lineTo(880,310); x.lineTo(950,240); x.lineTo(950,340); x.closePath(); x.stroke();
+  } else {
+    x.font = `700 60px ${F}`; x.fillText('６月２０日（金）', 60, 100);
+    x.font = `700 46px ${F}`;
+    x.fillText('日直：田中・佐藤', 60, 190);
+    x.fillText('今日のめあて', 60, 280);
+    x.lineWidth = 3;
+    x.beginPath(); x.moveTo(60,300); x.lineTo(430,300); x.stroke();
+    x.font = `400 40px ${F}`;
+    x.fillText('・友だちと協力する', 100, 360);
+    x.fillText('・時間を守る', 100, 420);
+    // 右端に丸チョーク図
+    x.strokeStyle = 'rgba(250,230,150,.9)'; x.lineWidth = 6;
+    x.beginPath(); x.arc(850,240,90,0,Math.PI*2); x.stroke();
+  }
+  return tex(c);
+}
+
+function texSign(text, bg){
+  const c = cvs(320, 220), x = c.getContext('2d');
+  x.fillStyle = bg; x.fillRect(0,0,320,220);
+  x.strokeStyle = 'rgba(255,255,255,.85)'; x.lineWidth = 10; x.strokeRect(10,10,300,200);
+  x.fillStyle = '#fff'; x.textAlign = 'center'; x.font = `700 120px ${F}`;
+  x.fillText(text, 160, 152);
+  return tex(c);
+}
+
+function texPoster(){
+  const c = cvs(384, 512), x = c.getContext('2d');
+  x.fillStyle = '#fbf7ec'; x.fillRect(0,0,384,512);
+  x.strokeStyle = '#c24a3a'; x.lineWidth = 10; x.strokeRect(14,14,356,484);
+  x.fillStyle = '#c24a3a'; x.textAlign = 'center'; x.font = `700 44px ${F}`;
+  x.fillText('おしらせ', 192, 100);
+  x.fillStyle = '#33404a'; x.font = `400 32px ${F}`;
+  x.fillText('ろうかは', 192, 220);
+  x.fillText('走らない', 192, 270);
+  x.strokeStyle = '#8aa876'; x.lineWidth = 8;
+  x.beginPath(); x.moveTo(120,340); x.lineTo(192,300); x.lineTo(264,340); x.stroke();
+  x.beginPath(); x.arc(192,410,46,0,Math.PI*2); x.stroke();
+  return tex(c);
+}
+
+function texLunchDuty(){
+  const c = cvs(512, 512), x = c.getContext('2d');
+  x.fillStyle = '#fbf7ec'; x.fillRect(0,0,512,512);
+  x.strokeStyle = '#c9bfa5'; x.lineWidth = 6; x.strokeRect(10,10,492,492);
+  x.fillStyle = '#c24a3a'; x.font = `700 46px ${F}`; x.textAlign='center';
+  x.fillText('給食当番表', 256, 74);
+  const days = ['月','火','水','木','金'], hans = ['１班','２班','３班','４班','５班'];
+  const top = 110, rowH = 72, colX = 150;
+  x.textAlign = 'left';
+  x.strokeStyle = '#b9ad90'; x.lineWidth = 2;
+  for(let i=0;i<=days.length;i++){ const y = top+i*rowH; x.beginPath(); x.moveTo(40,y); x.lineTo(472,y); x.stroke(); }
+  x.beginPath(); x.moveTo(colX,top); x.lineTo(colX,top+days.length*rowH); x.stroke();
+  x.beginPath(); x.moveTo(40,top); x.lineTo(40,top+days.length*rowH); x.stroke();
+  x.beginPath(); x.moveTo(472,top); x.lineTo(472,top+days.length*rowH); x.stroke();
+  x.fillStyle = '#33404a'; x.font = `700 40px ${F}`;
+  for(let i=0;i<days.length;i++){
+    const y = top + i*rowH + 50;
+    x.fillText(days[i], 78, y);
+    x.fillStyle = '#2f6d4f'; x.fillText(hans[i], 210, y); x.fillStyle = '#33404a';
+  }
+  return tex(c);
+}
+
+function texCalendar(){
+  const c = cvs(512, 512), x = c.getContext('2d');
+  x.fillStyle = '#ffffff'; x.fillRect(0,0,512,512);
+  x.strokeStyle = '#d7d0c2'; x.lineWidth = 6; x.strokeRect(8,8,496,496);
+  x.fillStyle = '#2b6ca3'; x.font = `700 48px ${F}`; x.textAlign='center';
+  x.fillText('６月', 256, 70);
+  const wd = ['日','月','火','水','木','金','土'];
+  const gx = 26, gy = 100, cw = (512-52)/7, ch = 62;
+  x.font = `700 26px ${F}`;
+  for(let i=0;i<7;i++){
+    x.fillStyle = i===0 ? '#c24a3a' : i===6 ? '#2b6ca3' : '#55606a';
+    x.fillText(wd[i], gx + cw*i + cw/2, gy);
+  }
+  // 6月1日=日曜と仮定
+  x.font = `400 26px ${F}`;
+  let day = 1;
+  for(let r=0;r<6 && day<=30;r++){
+    for(let cc=0;cc<7 && day<=30;cc++){
+      const px = gx + cw*cc + cw/2, py = gy + 44 + r*ch;
+      x.fillStyle = cc===0 ? '#c24a3a' : cc===6 ? '#2b6ca3' : '#3a444d';
+      x.fillText(String(day), px, py);
+      day++;
+    }
+  }
+  x.strokeStyle = '#ece6d8'; x.lineWidth = 1.5;
+  for(let r=0;r<=6;r++){ const y = gy+16+r*ch; x.beginPath(); x.moveTo(gx,y); x.lineTo(512-gx,y); x.stroke(); }
+  return tex(c);
+}
+
+function texBulletin(){
+  const c = cvs(512, 512), x = c.getContext('2d');
+  // コルクボード地
+  x.fillStyle = '#c69a63'; x.fillRect(0,0,512,512);
+  x.globalAlpha = .12;
+  for(let i=0;i<900;i++){ x.fillStyle = Math.random()<.5?'#8a6b3f':'#e6c48f'; x.fillRect(Math.random()*512,Math.random()*512,3,3); }
+  x.globalAlpha = 1;
+  x.strokeStyle = '#7d5a33'; x.lineWidth = 12; x.strokeRect(6,6,500,500);
+  // 貼り紙（習字・絵・お知らせ風）
+  const papers = [
+    { x:40,  y:50,  w:180, h:230, rot:-.05, bg:'#fdfcf7', kind:'shodo' },
+    { x:260, y:40,  w:210, h:150, rot:.04,  bg:'#fff8e8', kind:'note'  },
+    { x:280, y:210, w:190, h:250, rot:-.03, bg:'#eef6ff', kind:'draw'  },
+    { x:60,  y:300, w:170, h:170, rot:.05,  bg:'#fef0f0', kind:'draw'  },
+  ];
+  for(const p of papers){
+    x.save(); x.translate(p.x+p.w/2, p.y+p.h/2); x.rotate(p.rot);
+    x.fillStyle = 'rgba(0,0,0,.18)'; x.fillRect(-p.w/2+5,-p.h/2+6,p.w,p.h);
+    x.fillStyle = p.bg; x.fillRect(-p.w/2,-p.h/2,p.w,p.h);
+    if(p.kind==='shodo'){
+      x.fillStyle = '#1a1a1a'; x.font = `700 90px ${F}`; x.textAlign='center';
+      x.fillText('友', 0, 20);
+      x.strokeStyle='#c24a3a'; x.lineWidth=4; x.strokeRect(-p.w/2+14,-p.h/2+14,p.w-28,p.h-28);
+    } else if(p.kind==='note'){
+      x.fillStyle = '#c24a3a'; x.font = `700 30px ${F}`; x.textAlign='center';
+      x.fillText('おしらせ', 0, -p.h/2+40);
+      x.strokeStyle = '#9aa4ad'; x.lineWidth = 2;
+      for(let i=0;i<4;i++){ const yy=-p.h/2+70+i*24; x.beginPath(); x.moveTo(-p.w/2+18,yy); x.lineTo(p.w/2-18,yy); x.stroke(); }
+    } else {
+      // 子どもの絵風
+      x.fillStyle = '#7fc4e8'; x.fillRect(-p.w/2+10,-p.h/2+10,p.w-20,(p.h-20)*.55);
+      x.fillStyle = '#7ecb76'; x.fillRect(-p.w/2+10,-p.h/2+10+(p.h-20)*.55,p.w-20,(p.h-20)*.45);
+      x.fillStyle = '#ffd23f'; x.beginPath(); x.arc(-p.w/2+40,-p.h/2+40,22,0,Math.PI*2); x.fill();
+      x.fillStyle = '#e56b6b'; x.beginPath(); x.moveTo(0,10); x.lineTo(-34,60); x.lineTo(34,60); x.closePath(); x.fill();
+    }
+    // 画びょう
+    x.fillStyle = '#d94f4f'; x.beginPath(); x.arc(0,-p.h/2+14,8,0,Math.PI*2); x.fill();
+    x.restore();
+  }
+  x.fillStyle = '#5b4423'; x.font = `700 30px ${F}`; x.textAlign='left';
+  x.fillText('けいじばん', 24, 44);
+  return tex(c);
+}
+
+function texClock(){
+  const c = cvs(256, 256), x = c.getContext('2d');
+  x.clearRect(0,0,256,256);
+  x.fillStyle = '#fbfbf7'; x.beginPath(); x.arc(128,128,120,0,Math.PI*2); x.fill();
+  x.strokeStyle = '#33404a'; x.lineWidth = 8; x.beginPath(); x.arc(128,128,120,0,Math.PI*2); x.stroke();
+  x.strokeStyle = '#33404a';
+  for(let i=0;i<12;i++){
+    const a = i/12*Math.PI*2, big = i%3===0;
+    x.lineWidth = big?6:3;
+    const r1 = big?96:104, r2 = 112;
+    x.beginPath();
+    x.moveTo(128+Math.sin(a)*r1, 128-Math.cos(a)*r1);
+    x.lineTo(128+Math.sin(a)*r2, 128-Math.cos(a)*r2);
+    x.stroke();
+  }
+  // 10:10
+  const hand = (ang,len,w,col)=>{ x.strokeStyle=col; x.lineWidth=w; x.beginPath(); x.moveTo(128,128);
+    x.lineTo(128+Math.sin(ang)*len, 128-Math.cos(ang)*len); x.stroke(); };
+  hand((10+10/60)/12*Math.PI*2, 60, 9, '#33404a');
+  hand(10/60*Math.PI*2, 92, 6, '#33404a');
+  hand(0, 84, 3, '#c24a3a');
+  x.fillStyle = '#33404a'; x.beginPath(); x.arc(128,128,8,0,Math.PI*2); x.fill();
+  return tex(c);
+}
+
+function texWindow(){
+  const c = cvs(256, 256), x = c.getContext('2d');
+  const g = x.createLinearGradient(0,0,0,256);
+  g.addColorStop(0,'#bfe4f5'); g.addColorStop(.6,'#dff1f8'); g.addColorStop(1,'#eaf6e6');
+  x.fillStyle = g; x.fillRect(0,0,256,256);
+  x.fillStyle = 'rgba(255,255,255,.5)';
+  x.beginPath(); x.moveTo(20,220); x.lineTo(120,60); x.lineTo(150,60); x.lineTo(50,220); x.closePath(); x.fill();
+  return tex(c);
+}
+
+/* =========================================================================
+   マテリアル
+   ========================================================================= */
+let MAT = {};
+function buildMaterials(){
+  MAT.wall     = new THREE.MeshStandardMaterial({ color:0xe9e2d2, roughness:.95 });
+  MAT.wallCorr = new THREE.MeshStandardMaterial({ color:0xd9cbb0, roughness:.95 });
+  MAT.floorRoom= new THREE.MeshStandardMaterial({ color:0xd6a866, roughness:.85 });
+  MAT.floorHall= new THREE.MeshStandardMaterial({ color:0xb7b0a4, roughness:.9 });
+  MAT.ceil     = new THREE.MeshStandardMaterial({ color:0xf2efe8, roughness:1 });
+  MAT.deskTop  = new THREE.MeshStandardMaterial({ color:0xd9b483, roughness:.7 });
+  MAT.metal    = new THREE.MeshStandardMaterial({ color:0x9aa0a6, roughness:.5, metalness:.3 });
+  MAT.chair    = new THREE.MeshStandardMaterial({ color:0xc98f52, roughness:.7 });
+  MAT.tdesk    = new THREE.MeshStandardMaterial({ color:0x7c5230, roughness:.6 });
+  MAT.frame    = new THREE.MeshStandardMaterial({ color:0x8a5a34, roughness:.6 });
+  MAT.door     = new THREE.MeshStandardMaterial({ color:0xb08a5c, roughness:.7 });
+  MAT.doorGlass= new THREE.MeshStandardMaterial({ color:0xcdd8dd, roughness:.3, metalness:.1, transparent:true, opacity:.55 });
+  MAT.curtain  = new THREE.MeshStandardMaterial({ color:0xd98c72, roughness:.9, side:THREE.DoubleSide });
+  MAT.step     = new THREE.MeshStandardMaterial({ color:0xcbb79a, roughness:.9 });
+  MAT.rail     = new THREE.MeshStandardMaterial({ color:0x8a8f95, roughness:.5, metalness:.4 });
+  MAT.blackboardA = new THREE.MeshStandardMaterial({ map:texBlackboard('A'), roughness:.9 });
+  MAT.blackboardB = new THREE.MeshStandardMaterial({ map:texBlackboard('B'), roughness:.9 });
+  MAT.window   = new THREE.MeshStandardMaterial({ map:texWindow(), roughness:.4, transparent:true, opacity:.9, side:THREE.DoubleSide });
+  MAT.clock    = new THREE.MeshStandardMaterial({ map:texClock(), roughness:.6, transparent:true, side:THREE.DoubleSide });
+  MAT.lunch    = new THREE.MeshStandardMaterial({ map:texLunchDuty(), roughness:.9, side:THREE.DoubleSide });
+  MAT.calendar = new THREE.MeshStandardMaterial({ map:texCalendar(), roughness:.9, side:THREE.DoubleSide });
+  MAT.bulletin = new THREE.MeshStandardMaterial({ map:texBulletin(), roughness:.95, side:THREE.DoubleSide });
+  MAT.poster   = new THREE.MeshStandardMaterial({ map:texPoster(), roughness:.95, side:THREE.DoubleSide });
+  MAT.signA    = new THREE.MeshStandardMaterial({ map:texSign('１－Ａ','#2b6ca3'), roughness:.7, side:THREE.DoubleSide });
+  MAT.signB    = new THREE.MeshStandardMaterial({ map:texSign('１－Ｂ','#c2703a'), roughness:.7, side:THREE.DoubleSide });
+  MAT.signA2   = new THREE.MeshStandardMaterial({ map:texSign('２－Ａ','#2b6ca3'), roughness:.7, side:THREE.DoubleSide });
+  MAT.signB2   = new THREE.MeshStandardMaterial({ map:texSign('２－Ｂ','#c2703a'), roughness:.7, side:THREE.DoubleSide });
+  MAT.floorSign= new THREE.MeshStandardMaterial({ map:texSign('２階','#2f6d4f'), roughness:.7, side:THREE.DoubleSide });
+  MAT.bracket  = new THREE.MeshStandardMaterial({ color:0x5b4a38, roughness:.6 });
+}
+
+/* =========================================================================
+   ジオメトリ補助
+   ========================================================================= */
+function addBox(cx, cy, cz, sx, sy, sz, mat, collide=true){
+  const m = new THREE.Mesh(new THREE.BoxGeometry(sx, sy, sz), mat);
+  m.position.set(cx, cy, cz);
+  scene.add(m);
+  if(collide){
+    colliders.push({
+      min:{ x:cx-sx/2, y:cy-sy/2, z:cz-sz/2 },
+      max:{ x:cx+sx/2, y:cy+sy/2, z:cz+sz/2 }
+    });
+  }
+  return m;
+}
+function addPlane(cx, cy, cz, w, h, mat, rotY=0, rotX=0){
+  const m = new THREE.Mesh(new THREE.PlaneGeometry(w, h), mat);
+  m.position.set(cx, cy, cz); m.rotation.y = rotY; m.rotation.x = rotX;
+  scene.add(m); return m;
+}
+
+/* ---------- 教室内装 ---------- */
+// room: {x0,x1,doorX,style,label} / floorNum: 1 または 2（サイン文言・机の乱れ判定に使用）
+function buildClassroom(baseY, room, floorNum){
+  const r = room, cx = (r.x0 + r.x1)/2;
+  const messy = r.style === 'messy';       // 少し乱れた教室（B）
+  const bbMat = messy ? MAT.blackboardB : MAT.blackboardA;
+
+  // 黒板（背面 z=Z_BACK 内側・本物の緑）
+  addPlane(cx, baseY+1.55, Z_BACK-0.09, 6.4, 1.25, bbMat, Math.PI);
+  addBox(cx, baseY+1.55, Z_BACK-0.07, 6.7, 1.5, 0.06, MAT.frame, false);
+  // チョーク受け
+  addBox(cx, baseY+0.86, Z_BACK-0.16, 6.4, 0.06, 0.14, MAT.frame, false);
+  // 時計（黒板の真上中央）
+  const clk = addPlane(cx, baseY+2.65, Z_BACK-0.09, 0.5, 0.5, MAT.clock, Math.PI); clk.renderOrder=1;
+
+  // 教卓
+  addBox(cx, baseY+0.45, Z_BACK-1.4, 1.5, 0.9, 0.7, MAT.tdesk);
+
+  // 生徒机＋椅子（縦2列×横3行、黒板= +z を向く）。messyクラスは配置を少し乱す
+  const cols = [cx-1.9, cx+1.9];
+  const rows = [Z_BACK-3.2, Z_BACK-4.8, Z_BACK-6.4];
+  let di = 0;
+  for(const zx of rows){ for(const xx of cols){
+    const seed = (floorNum*17) + (messy?100:0) + di; di++;
+    const jitter = messy ? {
+      dx: (prand(seed)-0.5)*0.5, dz: (prand(seed+5)-0.5)*0.3, rot: (prand(seed+9)-0.5)*0.5
+    } : { dx:0, dz:0, rot:0 };
+    makeDesk(xx, baseY, zx, jitter);
+  } }
+
+  // 窓とカーテン／掲示板は教室ごとに左右を入れ替え、パッと見の違いを出す
+  const windowSide  = messy ? r.x1 : r.x0;   // 窓のある壁
+  const bulletinSide= messy ? r.x0 : r.x1;   // 掲示板のある壁
+  const winSign = (windowSide === r.x0) ? 1 : -1;
+  const winRotY = (windowSide === r.x0) ? Math.PI/2 : -Math.PI/2;
+  const winZ = [Z_BACK-1.8, Z_BACK-4.2, Z_BACK-6.6];
+  for(const wz of winZ){
+    addPlane(windowSide+0.09*winSign, baseY+1.55, wz, 1.7, 1.3, MAT.window, winRotY);
+    addBox(windowSide+0.06*winSign, baseY+1.55, wz, 0.05, 1.45, 1.85, MAT.frame, false);
+    addPlane(windowSide+0.14*winSign, baseY+1.6, wz-1.0, 0.5, 1.5, MAT.curtain, winRotY);
+    addPlane(windowSide+0.14*winSign, baseY+1.6, wz+1.0, 0.5, 1.5, MAT.curtain, winRotY);
+  }
+  const bulSign = (bulletinSide === r.x0) ? 1 : -1;
+  const bulRotY = (bulletinSide === r.x0) ? Math.PI/2 : -Math.PI/2;
+  addPlane(bulletinSide+0.09*bulSign, baseY+1.6, Z_BACK-5.0, 2.2, 2.0, MAT.bulletin, bulRotY);
+  addBox  (bulletinSide+0.06*bulSign, baseY+1.6, Z_BACK-5.0, 0.05, 2.15, 2.35, MAT.frame, false);
+
+  // 掲示物：給食当番表・カレンダー（前面＝廊下側の壁 z=Z_FRONT 内側、ドア脇）
+  const lcx1 = cx - (r.x1-r.x0)*0.28, lcx2 = cx + (r.x1-r.x0)*0.28;
+  addPlane(lcx1, baseY+1.7, Z_FRONT+0.09, 1.0, 1.0, MAT.lunch, 0);
+  addBox  (lcx1, baseY+1.7, Z_FRONT+0.06, 1.12, 1.12, 0.04, MAT.frame, false);
+  addPlane(lcx2, baseY+1.7, Z_FRONT+0.09, 1.0, 1.0, MAT.calendar, 0);
+  addBox  (lcx2, baseY+1.7, Z_FRONT+0.06, 1.12, 1.12, 0.04, MAT.frame, false);
+}
+
+function makeDesk(x, baseY, z, jitter){
+  jitter = jitter || { dx:0, dz:0, rot:0 };
+  const g = new THREE.Group();
+  const topY = 0.62;
+  const top = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.05, 0.46), MAT.deskTop);
+  top.position.set(0, topY, 0); g.add(top);
+  const legGeo = new THREE.BoxGeometry(0.04, topY, 0.04);
+  for(const sx of [-0.27,0.27]) for(const sz of [-0.19,0.19]){
+    const leg = new THREE.Mesh(legGeo, MAT.metal); leg.position.set(sx, topY/2, sz); g.add(leg);
+  }
+  // 椅子（机の -z 側＝生徒側）
+  const seatY = 0.4;
+  const seat = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.04, 0.4), MAT.chair);
+  seat.position.set(0, seatY, -0.5); g.add(seat);
+  const back = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.05), MAT.chair);
+  back.position.set(0, seatY+0.22, -0.68); g.add(back);
+  const clegGeo = new THREE.BoxGeometry(0.035, seatY, 0.035);
+  for(const sx of [-0.17,0.17]) for(const sz of [-0.67,-0.33]){
+    const leg = new THREE.Mesh(clegGeo, MAT.metal); leg.position.set(sx, seatY/2, sz); g.add(leg);
+  }
+  const fx = x + jitter.dx, fz = z + jitter.dz;
+  g.position.set(fx, baseY, fz); g.rotation.y = jitter.rot; scene.add(g);
+  // 当たり判定（机と椅子まとめて簡易AABB／乱れ分だけ少し余裕を持たせる）
+  colliders.push({ min:{x:fx-0.45,y:baseY,z:fz-0.82}, max:{x:fx+0.45,y:baseY+0.66,z:fz+0.34} });
+  return g;
+}
+
+/* ---------- 教室名の飛び出し看板（ドア上・廊下側から左右どちらでも読める） ---------- */
+function addRoomSign(doorX, baseY, mat){
+  const armY = baseY + 2.62, z0 = Z_FRONT - 0.04, z1 = Z_FRONT - 0.55;
+  addBox(doorX, armY, (z0+z1)/2, 0.06, 0.06, z0-z1, MAT.bracket, false); // 腕木（壁から突き出す）
+  const s1 = addPlane(doorX, armY, z1, 0.62, 0.44, mat, Math.PI/2);   // +x側から読める面
+  const s2 = addPlane(doorX, armY, z1, 0.62, 0.44, mat, -Math.PI/2);  // -x側から読める面
+}
+
+/* ---------- 教室の壁＋ドア（両部屋とも常に開放） ---------- */
+function buildRoomShell(r, baseY, floorNum){
+  const cx = (r.x0+r.x1)/2, w = r.x1-r.x0, midZ = (Z_FRONT+Z_BACK)/2, depth = Z_BACK-Z_FRONT;
+  // 背面
+  addBox(cx, baseY+WH/2, Z_BACK, w, WH, WT, MAT.wall);
+  // 側面（左右）
+  addBox(r.x0, baseY+WH/2, midZ, WT, WH, depth, MAT.wall);
+  addBox(r.x1, baseY+WH/2, midZ, WT, WH, depth, MAT.wall);
+  // 前面（廊下側）＋ドア開口（ドア位置は境界寄り＝隣室のドアと近接）
+  const doorW = DOOR_W, gL = r.x0, gR = r.x1, dcx = r.doorX;
+  const segLw = (dcx-doorW/2) - gL, segRw = gR - (dcx+doorW/2);
+  addBox((gL + (dcx-doorW/2))/2, baseY+WH/2, Z_FRONT, Math.max(0.01,segLw), WH, WT, MAT.wallCorr);
+  addBox(((dcx+doorW/2) + gR)/2, baseY+WH/2, Z_FRONT, Math.max(0.01,segRw), WH, WT, MAT.wallCorr);
+  // まぐさ（開口上部）
+  addBox(dcx, baseY+2.55, Z_FRONT, doorW, 0.9, WT, MAT.wallCorr, false);
+  // ドア枠
+  addBox(dcx-doorW/2, baseY+1.05, Z_FRONT, 0.06, 2.1, WT*1.2, MAT.frame, false);
+  addBox(dcx+doorW/2, baseY+1.05, Z_FRONT, 0.06, 2.1, WT*1.2, MAT.frame, false);
+
+  // 開いた引き戸（内側へ寄せる・当たり判定なし＝どちらの教室も自由に入れる）
+  const d = doorPanel(); d.position.set(dcx-doorW/2-0.32, baseY+1.05, Z_FRONT+0.12); scene.add(d);
+
+  // 教室名の看板（飛び出し式、ドア上）
+  const signMat = floorNum===1
+    ? (r.style==='messy' ? MAT.signB  : MAT.signA)
+    : (r.style==='messy' ? MAT.signB2 : MAT.signA2);
+  addRoomSign(dcx, baseY, signMat);
+
+  // 廊下の教室側の壁：ドア脇に室内窓（教室の明かりが見える小窓）
+  const wx = (dcx < cx) ? gR - 0.9 : gL + 0.9;
+  addPlane(wx, baseY+1.9, Z_FRONT-0.08, 0.9, 0.7, MAT.window, Math.PI);
+  addBox  (wx, baseY+1.9, Z_FRONT-0.06, 1.0, 0.8, 0.05, MAT.frame, false);
+}
+function doorPanel(){
+  const g = new THREE.Group();
+  const frame = new THREE.Mesh(new THREE.BoxGeometry(1.1, 2.1, 0.06), MAT.door); g.add(frame);
+  const glass = new THREE.Mesh(new THREE.PlaneGeometry(0.8, 0.9), MAT.doorGlass);
+  glass.position.set(0, 0.45, 0.04); g.add(glass);
+  const glass2 = glass.clone(); glass2.position.set(0,0.45,-0.04); glass2.rotation.y=Math.PI; g.add(glass2);
+  return g;
+}
+
+/* ---------- フロア（教室2室、どちらも家具付き・入室可） ---------- */
+function buildFloor(baseY, floorNum){
+  for(const r of ROOMS){
+    buildRoomShell(r, baseY, floorNum);
+    buildClassroom(baseY, r, floorNum);
+  }
+  // 廊下の外壁側にポスター（廊下＝教室側は窓、外壁側はポスターで役割を分ける）
+  addPlane(0.5, baseY+1.6, WT+0.02, 1.0, 1.35, MAT.poster, 0);
+  addBox  (0.5, baseY+1.6, WT+0.0, 1.14, 1.5, 0.03, MAT.frame, false);
+  addPlane(8.5, baseY+1.6, WT+0.02, 1.0, 1.35, MAT.poster, 0);
+  addBox  (8.5, baseY+1.6, WT+0.0, 1.14, 1.5, 0.03, MAT.frame, false);
+}
+
+/* ---------- 外周・床・天井・シャフト・階段 ---------- */
+function buildStructure(){
+  // 建物のx範囲：教室2室 [-4,12] ＋ 階段シャフト [12,18]
+  const BX0 = -4, BX1 = SH_X1;
+  const bw = BX1 - BX0, bcx = (BX0+BX1)/2;
+
+  // 1F床（建物全体）
+  addBox(bcx, -0.05, 5.25, bw, 0.1, 10.5, MAT.floorRoom, false);
+  addBox(bcx, -0.049, 1.25, bw, 0.08, 2.5, MAT.floorHall, false); // 廊下タイル
+
+  // 2F床スラブ（階段開口を残す）
+  const y2 = F2, rw = 12 - BX0, rcx = (BX0+12)/2; // 教室部の幅・中心（x:-4〜12）
+  addBox(rcx, y2-0.05, 6.5,  rw, 0.1, 8.0, MAT.floorRoom, false);      // 教室部
+  addBox(rcx, y2-0.049,1.25, rw, 0.08,2.5, MAT.floorHall, false);      // 廊下部
+  // シャフトの2F床（開口 x[13,17] z[0,1.6] を避ける）
+  addBox((SH_X0+SH_X1)/2, y2-0.05, (ST_Z1+SH_Z1)/2, SH_X1-SH_X0, 0.1, SH_Z1-ST_Z1, MAT.floorHall, false); // 奥レーン
+  addBox((SH_X0+ST_X0)/2, y2-0.05, ST_Z1/2, ST_X0-SH_X0, 0.1, ST_Z1, MAT.floorHall, false);               // 階段手前
+  addBox((ST_X1+SH_X1)/2, y2-0.05, ST_Z1/2, SH_X1-ST_X1, 0.1, ST_Z1, MAT.floorHall, false);               // 階段奥(上り口側)
+
+  // 屋根
+  addBox(bcx, 6.0, 5.25, bw+0.6, 0.1, 10.6, MAT.ceil, false);
+
+  // 外周壁（両フロア分：高さ6）
+  addBox(bcx, 3, HALL_Z0, bw+0.6, 6, WT, MAT.wallCorr);  // 前面(廊下外側 z=0)
+  addBox(BX0, 3, 5.25, WT, 6, 10.5, MAT.wall);           // 左端 x=-4
+  // シャフト外壁
+  addBox((SH_X0+SH_X1)/2, 3, SH_Z1, SH_X1-SH_X0, 6, WT, MAT.wallCorr); // シャフト奥 z=3.4
+  addBox(SH_X1, 3, (HALL_Z0+SH_Z1)/2, WT, 6, SH_Z1, MAT.wallCorr);      // シャフト右端 x=18
+  addBox(12, 3, (Z_FRONT+SH_Z1)/2, WT, 6, SH_Z1-Z_FRONT, MAT.wall, false); // 右教室とシャフト境(小)
+
+  // 階段（見た目の段）＋手すり
+  const steps = 16, run = ST_X1-ST_X0, rise = F2;
+  for(let i=0;i<steps;i++){
+    const h = (i+1)/steps * rise;
+    const sx = ST_X0 + (i+0.5)*(run/steps);
+    addBox(sx, h/2, (ST_Z0+ST_Z1)/2, run/steps+0.01, h, ST_Z1-ST_Z0, MAT.step, false);
+  }
+  // 手すり（見た目）
+  for(const zz of [ST_Z0+0.05, ST_Z1-0.05]){
+    for(let i=0;i<=steps;i+=1){
+      const h = i/steps*rise;
+      const sx = ST_X0 + i*(run/steps);
+      addBox(sx, h+0.9, zz, 0.05, 0.05, 0.05, MAT.rail, false);
+    }
+    const rail = new THREE.Mesh(new THREE.CylinderGeometry(0.03,0.03, Math.hypot(run,rise)), MAT.rail);
+    rail.position.set((ST_X0+ST_X1)/2, rise/2+0.9, zz);
+    rail.rotation.z = Math.atan2(rise, run) + Math.PI/2;
+    scene.add(rail);
+  }
+  // 階段の左右に見えない転落防止ガード（出入口は空けたまま、中間区間だけ側面を塞ぐ）
+  const guardSteps = 24, guardMargin = 3; // 上下端 guardMargin 区間分は出入りできるよう開放
+  for(let i=guardMargin; i<guardSteps-guardMargin; i++){
+    const h0 = i/guardSteps*rise, h1 = (i+1)/guardSteps*rise;
+    const sx0 = ST_X0 + i/guardSteps*run, sx1 = ST_X0 + (i+1)/guardSteps*run;
+    const midX = (sx0+sx1)/2, stepH = (h0+h1)/2;
+    const segLen = Math.hypot(sx1-sx0, h1-h0) + 0.05;
+    for(const zz of [ST_Z0-0.08, ST_Z1+0.08]){
+      // 足元から頭上まで届く高さでブロック（stepHの上下1.4mを覆う）
+      addCollider({ x:midX-segLen/2, y:stepH-0.1, z:zz-0.08 }, { x:midX+segLen/2, y:stepH+1.4, z:zz+0.08 });
+    }
+  }
+
+  // 「２階」案内サイン＋踊り場のポスター（DoubleSide化して裏から見ても消えないように）
+  addBox(SH_X1-0.05, 1.9, 2.6, 0.06, 0.06, 0.5, MAT.bracket, false);
+  addPlane(SH_X1-0.32, 1.9, 2.6, 0.5, 0.4, MAT.floorSign, Math.PI/2);
+  addPlane(SH_X1-0.32, 1.9, 2.6, 0.5, 0.4, MAT.floorSign, -Math.PI/2);
+  addPlane((SH_X0+SH_X1)/2, 1.8, SH_Z1-0.03, 1.0, 1.35, MAT.poster, Math.PI);
+  addBox  ((SH_X0+SH_X1)/2, 1.8, SH_Z1-0.01, 1.14, 1.5, 0.03, MAT.frame, false);
+
+  // 2F 吹き抜けの転落防止手すり（y[3,4.2]＝2F専用。1Fはすり抜け可）
+  addBox(14.6, F2+0.6, ST_Z1, 3.2, 1.2, 0.06, MAT.rail);
+  addBox(ST_X0, F2+0.6, ST_Z1/2, 0.06, 1.2, ST_Z1, MAT.rail);
+}
+
+/* =========================================================================
+   物理：階段の高さ / 衝突
+   ========================================================================= */
+function stairHeight(x, z){
+  if(x >= ST_X0 && x <= ST_X1 && z >= ST_Z0 && z <= ST_Z1){
+    return (x - ST_X0) / (ST_X1 - ST_X0) * F2;
+  }
+  return null;
+}
+function hitsWall(px, py, pz){
+  const y0 = py + 0.15, y1 = py + EYE + 0.05;
+  for(const b of colliders){
+    if(px + P_R > b.min.x && px - P_R < b.max.x &&
+       pz + P_R > b.min.z && pz - P_R < b.max.z &&
+       y1 > b.min.y && y0 < b.max.y){
+      return true;
+    }
+  }
+  return false;
+}
+
+/* =========================================================================
+   入力（バーチャルジョイスティック＋ドラッグ視点）
+   ========================================================================= */
+const stickVec = { x:0, y:0 };
+function initControls(){
+  const stick = document.getElementById('stick');
+  const knob  = document.getElementById('knob');
+  const look  = document.getElementById('look');
+  let stickId = null, lookId = null, lastX = 0, lastY = 0;
+  const R = 46;
+
+  const setKnob = (dx, dy) => { knob.style.transform = `translate(calc(-50% + ${dx}px), calc(-50% + ${dy}px))`; };
+
+  stick.addEventListener('pointerdown', e => {
+    stickId = e.pointerId; stick.setPointerCapture(e.pointerId); moveStick(e); e.preventDefault();
+  });
+  stick.addEventListener('pointermove', e => { if(e.pointerId===stickId){ moveStick(e); e.preventDefault(); } });
+  const endStick = e => { if(e.pointerId===stickId){ stickId=null; stickVec.x=0; stickVec.y=0; setKnob(0,0); } };
+  stick.addEventListener('pointerup', endStick);
+  stick.addEventListener('pointercancel', endStick);
+  function moveStick(e){
+    const rect = stick.getBoundingClientRect();
+    let dx = e.clientX - (rect.left+rect.width/2);
+    let dy = e.clientY - (rect.top +rect.height/2);
+    const d = Math.hypot(dx,dy);
+    if(d > R){ dx = dx/d*R; dy = dy/d*R; }
+    setKnob(dx, dy);
+    stickVec.x = dx/R; stickVec.y = dy/R;
+  }
+
+  look.addEventListener('pointerdown', e => {
+    if(lookId!==null) return;
+    lookId = e.pointerId; lastX = e.clientX; lastY = e.clientY; e.preventDefault();
+  });
+  look.addEventListener('pointermove', e => {
+    if(e.pointerId!==lookId) return;
+    const dx = e.clientX - lastX, dy = e.clientY - lastY;
+    lastX = e.clientX; lastY = e.clientY;
+    const s = 0.0045;
+    player.yaw   -= dx * s;
+    player.pitch -= dy * s;
+    player.pitch = Math.max(-1.35, Math.min(1.35, player.pitch));
+    e.preventDefault();
+  });
+  const endLook = e => { if(e.pointerId===lookId) lookId = null; };
+  look.addEventListener('pointerup', endLook);
+  look.addEventListener('pointercancel', endLook);
+
+  // デスクトップ確認用：WASD/矢印
+  const keys = {};
+  addEventListener('keydown', e => keys[e.key.toLowerCase()] = true);
+  addEventListener('keyup',   e => keys[e.key.toLowerCase()] = false);
+  window.__keys = keys;
+}
+
+/* =========================================================================
+   更新
+   ========================================================================= */
+const _fwd = new THREE.Vector3(), _right = new THREE.Vector3(), _up = new THREE.Vector3(0,1,0);
+function update(dt){
+  // 入力ベクトル
+  let fwd = -stickVec.y, str = stickVec.x;
+  const k = window.__keys || {};
+  if(k['w']||k['arrowup'])    fwd += 1;
+  if(k['s']||k['arrowdown'])  fwd -= 1;
+  if(k['d']||k['arrowright']) str += 1;
+  if(k['a']||k['arrowleft'])  str -= 1;
+
+  camera.getWorldDirection(_fwd); _fwd.y = 0;
+  if(_fwd.lengthSq() > 1e-6) _fwd.normalize();
+  _right.crossVectors(_fwd, _up).normalize();
+
+  let mx = _fwd.x*fwd + _right.x*str;
+  let mz = _fwd.z*fwd + _right.z*str;
+  const mlen = Math.hypot(mx, mz);
+  if(mlen > 1){ mx/=mlen; mz/=mlen; }
+
+  const step = SPEED * dt;
+  // 軸分離で衝突
+  let nx = player.x + mx*step;
+  if(!hitsWall(nx, player.y, player.z)) player.x = nx;
+  let nz = player.z + mz*step;
+  if(!hitsWall(player.x, player.y, nz)) player.z = nz;
+
+  // 建物範囲クランプ（保険）
+  player.x = Math.max(-3.6, Math.min(17.6, player.x));
+  player.z = Math.max(0.35, Math.min(10.15, player.z));
+
+  // 階段：足元の高さ更新（段差 0.6 以内でのみ吸着＝下を通れる）
+  const h = stairHeight(player.x, player.z);
+  if(h !== null && Math.abs(h - player.y) < 0.6){
+    player.y = h;
+  } else if(h === null){
+    // 階段の範囲外にいるときは、宙に浮いたままにならないよう最寄りの床(0F/2F)へ素早く寄せる
+    const target = player.y > F2/2 ? F2 : 0;
+    if(Math.abs(player.y - target) > 0.001){
+      const snap = Math.min(1, dt*10);
+      player.y += (target - player.y) * snap;
+      if(Math.abs(player.y - target) < 0.005) player.y = target;
+    }
+  }
+
+  // カメラ反映
+  camera.position.set(player.x, player.y + EYE, player.z);
+  camera.rotation.set(player.pitch, player.yaw, 0, 'YXZ');
+
+  // フロア表示
+  const f = player.y > F2*0.5 ? '2F' : '1F';
+  const tag = document.getElementById('floorTag');
+  const label = `${f}｜教室`;
+  if(tag.textContent !== label) tag.textContent = label;
+
+  frames++; elapsed += dt;
+  const s = window.__game.state;
+  s.floor = f; s.x = player.x; s.y = player.y; s.z = player.z;
+  s.yaw = player.yaw; s.pitch = player.pitch; s.frames = frames; s.elapsed = elapsed;
+}
+
+/* =========================================================================
+   初期化・ループ
+   ========================================================================= */
+function initThree(){
+  const app = document.getElementById('app');
+  scene = new THREE.Scene();
+  scene.background = new THREE.Color(0xd7e4ea);
+  scene.fog = new THREE.Fog(0xd7e4ea, 22, 40);
+
+  camera = new THREE.PerspectiveCamera(70, innerWidth/innerHeight, 0.05, 100);
+  camera.rotation.order = 'YXZ';
+
+  renderer = new THREE.WebGLRenderer({ antialias:true, powerPreference:'high-performance' });
+  renderer.setPixelRatio(Math.min(devicePixelRatio, 2));
+  renderer.setSize(innerWidth, innerHeight);
+  renderer.outputColorSpace = THREE.SRGBColorSpace;
+  app.appendChild(renderer.domElement);
+
+  scene.add(new THREE.HemisphereLight(0xffffff, 0x8a8f80, 1.0));
+  const dir = new THREE.DirectionalLight(0xfff2d8, 1.15);
+  dir.position.set(-6, 12, 4); scene.add(dir);
+  const dir2 = new THREE.DirectionalLight(0xdfeaff, 0.35);
+  dir2.position.set(8, 8, -6); scene.add(dir2);
+
+  addEventListener('resize', () => {
+    camera.aspect = innerWidth/innerHeight; camera.updateProjectionMatrix();
+    renderer.setSize(innerWidth, innerHeight);
+  });
+}
+
+let lastT = 0;
+function animate(t){
+  requestAnimationFrame(animate);
+  let dt = (t - lastT)/1000; lastT = t;
+  if(!isFinite(dt) || dt <= 0) dt = 1/60;
+  dt = Math.min(dt, 1/30);       // dtクランプ（120Hz ProMotion対策）
+  update(dt);
+  renderer.render(scene, camera);
+}
+
+/* =========================================================================
+   起動
+   ========================================================================= */
+async function main(){
+  // フォント確定後にテクスチャ生成（日本語掲示物のため）
+  try {
+    await document.fonts.load('700 48px "BIZ UDPGothic"');
+    await document.fonts.load('400 40px "BIZ UDPGothic"');
+    await document.fonts.ready;
+  } catch(e){ /* フォント失敗時もフォールバックで継続 */ }
+
+  initThree();
+  buildMaterials();
+  buildFloor(0,  1);   // 1F：教室A・B（どちらも入室可）
+  buildFloor(F2, 2);   // 2F：同じ間取り、教室A・B（どちらも入室可）
+  buildStructure();    // 外周・床・天井・シャフト・階段
+  initControls();
+
+  // 初期位置：1F教室Ａ、黒板(+z)向き
+  player.x = 0; player.y = 0; player.z = 5.0; player.yaw = Math.PI; player.pitch = -0.03;
+
+  // テストフック
+  window.__game = {
+    state: { floor:'1F', x:0, y:0, z:5, yaw:0, pitch:0, frames:0, elapsed:0 },
+    entities: colliders,
+    camera: null,
+    // 位置は内部データモデル player{x,y,z,yaw,pitch} で駆動。yは足元、目線は y+EYE。
+    // 階段は stairHeight(x,z) で y を吸着（段差0.6以内）。
+    api: {
+      setPlayer(x, z, y){ player.x=x; player.z=z; if(y!==undefined) player.y=y; },
+      movePlayer(dx, dz){ player.x+=dx; player.z+=dz; },
+      look(yaw, pitch){ player.yaw=yaw; if(pitch!==undefined) player.pitch=pitch; },
+      getFloor(){ return player.y > F2*0.5 ? 2 : 1; },
+      teleportTop(){ player.x=15; player.z=0.9; player.y=stairHeight(15,0.9); },
+      pos(){ return { x:player.x, y:player.y, z:player.z }; }
+    }
+  };
+
+  requestAnimationFrame(t => { window.__game.camera = camera; lastT = t; animate(t); });
+
+  // 起動画面を閉じる
+  document.getElementById('startBtn').addEventListener('click', () => {
+    const b = document.getElementById('boot');
+    b.style.opacity = '0';
+    setTimeout(() => b.remove(), 500);
+  });
+}
+main();
+</script>
+</body>
+</html>
