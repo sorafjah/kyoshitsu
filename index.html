@@ -134,10 +134,10 @@ const EYE = 1.52;         // 目線の高さ
 const P_R = 0.34;         // プレイヤー半径
 const SPEED = 3.2;        // 移動速度 m/s
 
-// 教室スロット（x範囲）：2部屋のみ、どちらも入室可。ドアは境界(x=4)側に寄せて近接させる
+// 教室スロット（x範囲）：2部屋のみ、どちらも入室可。ドアは各教室の中央に設置
 const ROOMS = [
-  { x0:-4, x1:4,  doorX: 3.15, style:'neat',  label:'Ａ' }, // 整列教室
-  { x0: 4, x1:12, doorX: 4.85, style:'messy', label:'Ｂ' }, // 少し乱れた教室（左右反転レイアウト）
+  { x0:-4, x1:4,  doorX: 0, style:'neat',  label:'Ａ' }, // 整列教室
+  { x0: 4, x1:12, doorX: 8, style:'messy', label:'Ｂ' }, // 少し乱れた教室（左右反転レイアウト）
 ];
 const DOOR_W = 1.6;        // ドア幅（拡幅済み）
 const Z_FRONT = 2.5;      // 教室前面（廊下側）
@@ -151,7 +151,7 @@ const ST_X0 = 13, ST_X1 = 17, ST_Z0 = 0.2, ST_Z1 = 1.6;
 /* ---------- グローバル ---------- */
 let scene, camera, renderer;
 let colliders = [];       // {min:{x,y,z}, max:{x,y,z}}
-const player = { x:0, y:0, z:5.0, yaw:0, pitch:0 }; // y=足元
+const player = { x:0, y:0, z:3.3, yaw:0, pitch:0 }; // y=足元
 let frames = 0, elapsed = 0;
 
 function addCollider(min, max){ colliders.push({ min, max }); } // 見た目なしの当たり判定（手すり等）
@@ -164,46 +164,62 @@ function cvs(w, h){ const c = document.createElement('canvas'); c.width=w; c.hei
 function tex(canvas){ const t = new THREE.CanvasTexture(canvas); t.anisotropy = 4; t.colorSpace = THREE.SRGBColorSpace; return t; }
 const F = '"BIZ UDPGothic", sans-serif';
 
-function texBlackboard(variant){
-  const c = cvs(1024, 512), x = c.getContext('2d');
-  x.fillStyle = '#1c5c3d'; x.fillRect(0,0,1024,512); // 本物の黒板らしい緑
+// 黒板の板は 6.4 x 1.25（アスペクト比 5.12:1）。キャンバスも同じ比率にして横伸びを防ぐ
+function texBlackboard(cfg){
+  const W = 1536, H = 300; // 1536/300 = 5.12 ＝ 板と同じ比率
+  const c = cvs(W, H), x = c.getContext('2d');
+  x.fillStyle = cfg.bg; x.fillRect(0,0,W,H);
   // うっすらチョークの拭き跡
   x.globalAlpha = .07; x.fillStyle = '#fff';
-  for(let i=0;i<40;i++){ x.fillRect(prand(i+1)*1024, prand(i+50)*512, 60+prand(i+90)*140, 8+prand(i+130)*22); }
+  for(let i=0;i<26;i++){ x.fillRect(prand(i+1)*W, prand(i+50)*H, 50+prand(i+90)*110, 5+prand(i+130)*12); }
   x.globalAlpha = 1;
   x.strokeStyle = 'rgba(240,244,238,.9)'; x.fillStyle = 'rgba(240,244,238,.92)';
-  if(variant === 'B'){
-    x.font = `700 60px ${F}`; x.fillText('６月２０日（金）', 60, 100);
-    x.font = `700 46px ${F}`;
-    x.fillText('とうばん：すずき', 60, 190);
-    x.fillText('きょうのひとこと', 60, 280);
-    x.lineWidth = 3;
-    x.beginPath(); x.moveTo(60,300); x.lineTo(460,300); x.stroke();
-    x.font = `400 40px ${F}`;
-    x.fillText('・げんきにあいさつ', 100, 360);
-    x.fillText('・そうじをがんばる', 100, 420);
-    // 落書き：太陽と山（Bクラスらしい自由な感じ）
-    x.strokeStyle = 'rgba(250,230,150,.9)'; x.lineWidth = 6;
-    x.beginPath(); x.arc(850,190,54,0,Math.PI*2); x.stroke();
-    for(let i=0;i<8;i++){ const a=i/8*Math.PI*2;
-      x.beginPath(); x.moveTo(850+Math.cos(a)*60,190+Math.sin(a)*60);
-      x.lineTo(850+Math.cos(a)*80,190+Math.sin(a)*80); x.stroke(); }
-    x.beginPath(); x.moveTo(760,340); x.lineTo(830,260); x.lineTo(880,310); x.lineTo(950,240); x.lineTo(950,340); x.closePath(); x.stroke();
-  } else {
-    x.font = `700 60px ${F}`; x.fillText('６月２０日（金）', 60, 100);
-    x.font = `700 46px ${F}`;
-    x.fillText('日直：田中・佐藤', 60, 190);
-    x.fillText('今日のめあて', 60, 280);
-    x.lineWidth = 3;
-    x.beginPath(); x.moveTo(60,300); x.lineTo(430,300); x.stroke();
-    x.font = `400 40px ${F}`;
-    x.fillText('・友だちと協力する', 100, 360);
-    x.fillText('・時間を守る', 100, 420);
-    // 右端に丸チョーク図
-    x.strokeStyle = 'rgba(250,230,150,.9)'; x.lineWidth = 6;
-    x.beginPath(); x.arc(850,240,90,0,Math.PI*2); x.stroke();
-  }
+  x.font = `700 34px ${F}`;  x.fillText(cfg.date, 36, 52);
+  x.font = `700 26px ${F}`;  x.fillText(cfg.line2, 36, 96);
+  x.fillText(cfg.header, 36, 150);
+  x.lineWidth = 2; x.beginPath(); x.moveTo(36,162); x.lineTo(36+cfg.header.length*27,162); x.stroke();
+  x.font = `400 22px ${F}`;
+  x.fillText(cfg.bullets[0], 64, 198);
+  x.fillText(cfg.bullets[1], 64, 232);
+  cfg.doodle(x, W, H); // 教室ごとに違うチョーク絵
   return tex(c);
+}
+
+/* ---------- 黒板の落書き（教室ごとに意味の分かる絵に） ---------- */
+function doodleStar(x, W, H){ // ★ 星
+  const cx=W-230, cy=H*0.42, R=64, r=27;
+  x.strokeStyle='rgba(250,230,150,.9)'; x.lineWidth=5; x.beginPath();
+  for(let i=0;i<10;i++){ const rad=i%2===0?R:r, a=-Math.PI/2+i*Math.PI/5;
+    const px=cx+Math.cos(a)*rad, py=cy+Math.sin(a)*rad;
+    i===0?x.moveTo(px,py):x.lineTo(px,py); }
+  x.closePath(); x.stroke();
+}
+function doodleSunMountain(x, W, H){ // 太陽と山
+  const cx=W-230, cy=H*0.36;
+  x.strokeStyle='rgba(250,230,150,.9)'; x.lineWidth=5;
+  x.beginPath(); x.arc(cx,cy,30,0,Math.PI*2); x.stroke();
+  for(let i=0;i<8;i++){ const a=i/8*Math.PI*2;
+    x.beginPath(); x.moveTo(cx+Math.cos(a)*36,cy+Math.sin(a)*36);
+    x.lineTo(cx+Math.cos(a)*48,cy+Math.sin(a)*48); x.stroke(); }
+  x.beginPath(); x.moveTo(cx-90,H*0.8); x.lineTo(cx-40,H*0.5); x.lineTo(cx,H*0.68);
+  x.lineTo(cx+60,H*0.42); x.lineTo(cx+60,H*0.8); x.closePath(); x.stroke();
+}
+function doodleFlower(x, W, H){ // 花
+  const cx=W-230, cy=H*0.4, R=22;
+  x.strokeStyle='rgba(250,230,150,.9)'; x.lineWidth=5;
+  for(let i=0;i<6;i++){ const a=i/6*Math.PI*2;
+    x.beginPath(); x.arc(cx+Math.cos(a)*R, cy+Math.sin(a)*R, R*0.8, 0, Math.PI*2); x.stroke(); }
+  x.beginPath(); x.moveTo(cx,cy+R); x.lineTo(cx,H*0.88); x.stroke();
+}
+function doodleCloud(x, W, H){ // 雲と雨
+  const cx=W-236, cy=H*0.36;
+  x.strokeStyle='rgba(250,230,150,.9)'; x.lineWidth=5; x.beginPath();
+  x.arc(cx-30,cy,24,Math.PI*0.5,Math.PI*1.5);
+  x.arc(cx,cy-16,28,Math.PI,Math.PI*2);
+  x.arc(cx+32,cy,22,Math.PI*1.5,Math.PI*0.5);
+  x.closePath(); x.stroke();
+  for(let i=0;i<3;i++){ const rx=cx-22+i*22;
+    x.beginPath(); x.moveTo(rx,cy+32); x.lineTo(rx-8,cy+56); x.stroke(); }
 }
 
 function texSign(text, bg){
@@ -381,8 +397,23 @@ function buildMaterials(){
   MAT.curtain  = new THREE.MeshStandardMaterial({ color:0xd98c72, roughness:.9, side:THREE.DoubleSide });
   MAT.step     = new THREE.MeshStandardMaterial({ color:0xcbb79a, roughness:.9 });
   MAT.rail     = new THREE.MeshStandardMaterial({ color:0x8a8f95, roughness:.5, metalness:.4 });
-  MAT.blackboardA = new THREE.MeshStandardMaterial({ map:texBlackboard('A'), roughness:.9 });
-  MAT.blackboardB = new THREE.MeshStandardMaterial({ map:texBlackboard('B'), roughness:.9 });
+  // 黒板：1F/2F × A/B の4部屋、すべて内容・落書きを別々に（日付はプレースホルダー、人名なし）
+  MAT.bb1A = new THREE.MeshStandardMaterial({ map:texBlackboard({
+    bg:'#178a52', date:'〇月△日（□）', line2:'きゅうしょく：カレーライス',
+    header:'今日のねらい', bullets:['・友だちと協力する','・時間を守る'], doodle:doodleStar
+  }), roughness:.9 });
+  MAT.bb1B = new THREE.MeshStandardMaterial({ map:texBlackboard({
+    bg:'#15794a', date:'〇月△日（□）', line2:'そうじ：ろうかとかいだん',
+    header:'きょうのひとこと', bullets:['・げんきにあいさつ','・そうじをがんばる'], doodle:doodleSunMountain
+  }), roughness:.9 });
+  MAT.bb2A = new THREE.MeshStandardMaterial({ map:texBlackboard({
+    bg:'#1a8f57', date:'〇月△日（□）', line2:'きゅうしょく：やきそば',
+    header:'今日のねらい', bullets:['・じかんをまもる','・べんきょうをがんばる'], doodle:doodleFlower
+  }), roughness:.9 });
+  MAT.bb2B = new THREE.MeshStandardMaterial({ map:texBlackboard({
+    bg:'#136f43', date:'〇月△日（□）', line2:'とうばん：たいそう係',
+    header:'きょうのひとこと', bullets:['・ろうかを走らない','・ともだちとなかよく'], doodle:doodleCloud
+  }), roughness:.9 });
   MAT.window   = new THREE.MeshStandardMaterial({ map:texWindow(), roughness:.4, transparent:true, opacity:.9, side:THREE.DoubleSide });
   MAT.clock    = new THREE.MeshStandardMaterial({ map:texClock(), roughness:.6, transparent:true, side:THREE.DoubleSide });
   MAT.lunch    = new THREE.MeshStandardMaterial({ map:texLunchDuty(), roughness:.9, side:THREE.DoubleSide });
@@ -423,11 +454,12 @@ function addPlane(cx, cy, cz, w, h, mat, rotY=0, rotX=0){
 function buildClassroom(baseY, room, floorNum){
   const r = room, cx = (r.x0 + r.x1)/2;
   const messy = r.style === 'messy';       // 少し乱れた教室（B）
-  const bbMat = messy ? MAT.blackboardB : MAT.blackboardA;
+  const bbKey = `bb${floorNum}${messy?'B':'A'}`;
+  const bbMat = MAT[bbKey];
 
-  // 黒板（背面 z=Z_BACK 内側・本物の緑）
-  addPlane(cx, baseY+1.55, Z_BACK-0.09, 6.4, 1.25, bbMat, Math.PI);
-  addBox(cx, baseY+1.55, Z_BACK-0.07, 6.7, 1.5, 0.06, MAT.frame, false);
+  // 黒板（背面 z=Z_BACK 内側・本物の緑）※フレームより確実に手前に出して隠れないようにする
+  addPlane(cx, baseY+1.55, Z_BACK-0.12, 6.4, 1.25, bbMat, Math.PI);
+  addBox(cx, baseY+1.55, Z_BACK-0.04, 6.7, 1.5, 0.06, MAT.frame, false);
   // チョーク受け
   addBox(cx, baseY+0.86, Z_BACK-0.16, 6.4, 0.06, 0.14, MAT.frame, false);
   // 時計（黒板の真上中央）
@@ -436,9 +468,9 @@ function buildClassroom(baseY, room, floorNum){
   // 教卓
   addBox(cx, baseY+0.45, Z_BACK-1.4, 1.5, 0.9, 0.7, MAT.tdesk);
 
-  // 生徒机＋椅子（縦2列×横3行、黒板= +z を向く）。messyクラスは配置を少し乱す
-  const cols = [cx-1.9, cx+1.9];
-  const rows = [Z_BACK-3.2, Z_BACK-4.8, Z_BACK-6.4];
+  // 生徒机＋椅子（横長：3列×2行、黒板= +z を向く）。messyクラスは配置を少し乱す
+  const cols = [cx-2.3, cx, cx+2.3];
+  const rows = [Z_BACK-3.6, Z_BACK-5.6];
   let di = 0;
   for(const zx of rows){ for(const xx of cols){
     const seed = (floorNum*17) + (messy?100:0) + di; di++;
@@ -465,8 +497,9 @@ function buildClassroom(baseY, room, floorNum){
   addPlane(bulletinSide+0.09*bulSign, baseY+1.6, Z_BACK-5.0, 2.2, 2.0, MAT.bulletin, bulRotY);
   addBox  (bulletinSide+0.06*bulSign, baseY+1.6, Z_BACK-5.0, 0.05, 2.15, 2.35, MAT.frame, false);
 
-  // 掲示物：給食当番表・カレンダー（前面＝廊下側の壁 z=Z_FRONT 内側、ドア脇）
-  const lcx1 = cx - (r.x1-r.x0)*0.28, lcx2 = cx + (r.x1-r.x0)*0.28;
+  // 掲示物：給食当番表・カレンダー（前面＝廊下側の壁 z=Z_FRONT 内側）
+  // 給食当番表はドア（中央）の開いたパネルと重ならないよう、さらに左へ寄せる
+  const lcx1 = cx - (r.x1-r.x0)*0.28 - 0.65, lcx2 = cx + (r.x1-r.x0)*0.28;
   addPlane(lcx1, baseY+1.7, Z_FRONT+0.09, 1.0, 1.0, MAT.lunch, 0);
   addBox  (lcx1, baseY+1.7, Z_FRONT+0.06, 1.12, 1.12, 0.04, MAT.frame, false);
   addPlane(lcx2, baseY+1.7, Z_FRONT+0.09, 1.0, 1.0, MAT.calendar, 0);
@@ -502,10 +535,11 @@ function makeDesk(x, baseY, z, jitter){
 
 /* ---------- 教室名の飛び出し看板（ドア上・廊下側から左右どちらでも読める） ---------- */
 function addRoomSign(doorX, baseY, mat){
-  const armY = baseY + 2.62, z0 = Z_FRONT - 0.04, z1 = Z_FRONT - 0.55;
-  addBox(doorX, armY, (z0+z1)/2, 0.06, 0.06, z0-z1, MAT.bracket, false); // 腕木（壁から突き出す）
-  const s1 = addPlane(doorX, armY, z1, 0.62, 0.44, mat, Math.PI/2);   // +x側から読める面
-  const s2 = addPlane(doorX, armY, z1, 0.62, 0.44, mat, -Math.PI/2);  // -x側から読める面
+  const signY = baseY + 2.62, armY = signY + 0.34, z0 = Z_FRONT - 0.04, z1 = Z_FRONT - 0.55;
+  addBox(doorX, armY, (z0+z1)/2, 0.06, 0.06, z0-z1, MAT.bracket, false); // 腕木（サイン上部・壁から突き出す）
+  addBox(doorX, signY+0.24, z1, 0.05, 0.14, 0.05, MAT.bracket, false);   // 腕木から看板への吊り下げ金具
+  const s1 = addPlane(doorX, signY, z1, 0.62, 0.44, mat, Math.PI/2);   // +x側から読める面
+  const s2 = addPlane(doorX, signY, z1, 0.62, 0.44, mat, -Math.PI/2);  // -x側から読める面
 }
 
 /* ---------- 教室の壁＋ドア（両部屋とも常に開放） ---------- */
@@ -527,8 +561,9 @@ function buildRoomShell(r, baseY, floorNum){
   addBox(dcx-doorW/2, baseY+1.05, Z_FRONT, 0.06, 2.1, WT*1.2, MAT.frame, false);
   addBox(dcx+doorW/2, baseY+1.05, Z_FRONT, 0.06, 2.1, WT*1.2, MAT.frame, false);
 
-  // 開いた引き戸（内側へ寄せる・当たり判定なし＝どちらの教室も自由に入れる）
-  const d = doorPanel(); d.position.set(dcx-doorW/2-0.32, baseY+1.05, Z_FRONT+0.12); scene.add(d);
+  // 開いた引き戸（部屋の中心側＝隣室の壁と反対方向へ大きくスライドさせ、完全に開いた状態にする）
+  const slideDir = Math.sign(cx - dcx) || -1;
+  const d = doorPanel(); d.position.set(dcx + slideDir*(doorW/2+0.62), baseY+1.05, Z_FRONT+0.12); scene.add(d);
 
   // 教室名の看板（飛び出し式、ドア上）
   const signMat = floorNum===1
@@ -625,10 +660,10 @@ function buildStructure(){
     }
   }
 
-  // 「２階」案内サイン＋踊り場のポスター（DoubleSide化して裏から見ても消えないように）
-  addBox(SH_X1-0.05, 1.9, 2.6, 0.06, 0.06, 0.5, MAT.bracket, false);
-  addPlane(SH_X1-0.32, 1.9, 2.6, 0.5, 0.4, MAT.floorSign, Math.PI/2);
-  addPlane(SH_X1-0.32, 1.9, 2.6, 0.5, 0.4, MAT.floorSign, -Math.PI/2);
+  // 「２階」案内サイン：階段を上りきった位置に、目線に近い高さで設置
+  addBox(SH_X1-0.05, F2+1.9, ST_Z1-0.3, 0.06, 0.06, 0.5, MAT.bracket, false);
+  addPlane(SH_X1-0.32, F2+1.9, ST_Z1-0.3, 0.5, 0.4, MAT.floorSign, Math.PI/2);
+  addPlane(SH_X1-0.32, F2+1.9, ST_Z1-0.3, 0.5, 0.4, MAT.floorSign, -Math.PI/2);
   addPlane((SH_X0+SH_X1)/2, 1.8, SH_Z1-0.03, 1.0, 1.35, MAT.poster, Math.PI);
   addBox  ((SH_X0+SH_X1)/2, 1.8, SH_Z1-0.01, 1.14, 1.5, 0.03, MAT.frame, false);
 
@@ -834,12 +869,12 @@ async function main(){
   buildStructure();    // 外周・床・天井・シャフト・階段
   initControls();
 
-  // 初期位置：1F教室Ａ、黒板(+z)向き
-  player.x = 0; player.y = 0; player.z = 5.0; player.yaw = Math.PI; player.pitch = -0.03;
+  // 初期位置：1F教室Ａのドア付近（机の当たり判定と重ならない位置）、黒板(+z)向き
+  player.x = 0; player.y = 0; player.z = 3.3; player.yaw = Math.PI; player.pitch = -0.03;
 
   // テストフック
   window.__game = {
-    state: { floor:'1F', x:0, y:0, z:5, yaw:0, pitch:0, frames:0, elapsed:0 },
+    state: { floor:'1F', x:0, y:0, z:3.3, yaw:0, pitch:0, frames:0, elapsed:0 },
     entities: colliders,
     camera: null,
     // 位置は内部データモデル player{x,y,z,yaw,pitch} で駆動。yは足元、目線は y+EYE。
